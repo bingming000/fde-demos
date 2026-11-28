@@ -14,3 +14,4 @@ __pycache__/
 # NOTE: do NOT ignore *.db here.
 # demo1/demo1.db and demo2/demo2.db MUST be committed —
 # the dashboards read all their data from them (see DEPLOY.md).
+.env
