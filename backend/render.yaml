@@ -1,0 +1,18 @@
+# Render Blueprint：把 backend/api.py 放到网上 24 小时跑着。
+# 用法：在 Render Dashboard 点 New -> Blueprint，选 bingming000/fde-demos 这个仓库，
+# Render 会自动读到这个文件，创建一个叫 fde-demos-api 的 Web Service。
+# 建好后在 Render 的 Environment 里填 DATABASE_URL 和 INGEST_SECRET，
+# 不要把真密码写在这个文件里。
+services:
+  - type: web
+    name: fde-demos-api
+    env: python
+    region: singapore
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: INGEST_SECRET
+        sync: false

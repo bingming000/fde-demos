@@ -30,7 +30,8 @@ sys.path.insert(0, str(BASE / "demo2"))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from classifier import classify  # noqa: E402
-from db import DEMO2_SQLITE, backend_name, insert_workorder_sqlite  # noqa: E402
+from db import (DATABASE_URL, DEMO2_SQLITE, backend_name, insert_workorder,  # noqa: E402
+                pg_workorder_count)
 from ingest_wechat import ingest_order_text  # noqa: E402
 
 app = FastAPI(title="FDE Demos API：微信群 → 后台数据库")
@@ -43,8 +44,11 @@ def _check_secret(secret: str | None):
 
 
 def _next_workorder_id() -> str:
-    with sqlite3.connect(DEMO2_SQLITE) as con:
-        n = con.execute("SELECT COUNT(*) FROM work_orders").fetchone()[0]
+    if DATABASE_URL:
+        n = pg_workorder_count()
+    else:
+        with sqlite3.connect(DEMO2_SQLITE) as con:
+            n = con.execute("SELECT COUNT(*) FROM work_orders").fetchone()[0]
     return f"W{n + 1:03d}"
 
 
@@ -85,7 +89,7 @@ def ingest_repair(payload: dict, x_ingest_secret: str | None = Header(default=No
         "dispatch": result["dispatch"],
         "status": "需复核" if result["needs_review"] else "待处理",
     }
-    insert_workorder_sqlite(wo)
+    insert_workorder(wo)
     return {"ok": True, **wo}
 
 
@@ -100,10 +104,18 @@ def classify_only(payload: dict):
 @app.get("/workorders")
 def list_workorders(urgency: str | None = None, device: str | None = None,
                      status: str | None = None):
-    with sqlite3.connect(DEMO2_SQLITE) as con:
-        con.row_factory = sqlite3.Row
-        rows = con.execute("SELECT * FROM work_orders ORDER BY workorder_id").fetchall()
-    out = [dict(r) for r in rows]
+    if DATABASE_URL:
+        from sqlalchemy import create_engine, text
+        engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+        with engine.connect() as con:
+            rows = con.execute(text(
+                "SELECT * FROM work_orders ORDER BY workorder_id")).fetchall()
+        out = [dict(r._mapping) for r in rows]
+    else:
+        with sqlite3.connect(DEMO2_SQLITE) as con:
+            con.row_factory = sqlite3.Row
+            rows = con.execute("SELECT * FROM work_orders ORDER BY workorder_id").fetchall()
+        out = [dict(r) for r in rows]
     if urgency:
         out = [r for r in out if r["urgency_pred"] == urgency]
     if device:
@@ -121,6 +133,16 @@ def update_workorder(workorder_id: str, payload: dict,
     allowed = {"待处理", "需复核", "已派单", "处理中", "已完成", "已关闭"}
     if status not in allowed:
         raise HTTPException(status_code=400, detail=f"status 只能是 {sorted(allowed)}")
+    if DATABASE_URL:
+        from sqlalchemy import create_engine, text
+        engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+        with engine.begin() as con:
+            cur = con.execute(text(
+                "UPDATE work_orders SET status = :s WHERE workorder_id = :w"),
+                {"s": status, "w": workorder_id})
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail=f"工单 {workorder_id} 不存在")
+        return {"ok": True, "workorder_id": workorder_id, "status": status}
     with sqlite3.connect(DEMO2_SQLITE) as con:
         cur = con.execute("UPDATE work_orders SET status = ? WHERE workorder_id = ?",
                           (status, workorder_id))

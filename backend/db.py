@@ -188,3 +188,31 @@ def insert_workorder_sqlite(wo: dict) -> None:
              wo["fault"], wo["location"], wo["urgency"], wo["confidence"],
              wo["dispatch"], wo["status"]))
         con.commit()
+
+
+def insert_workorder_pg(wo: dict) -> None:
+    from sqlalchemy import create_engine, text
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    with engine.begin() as con:
+        con.execute(text(
+            "INSERT INTO work_orders (workorder_id, request_id, text, device_pred,"
+            " fault_pred, location_pred, urgency_pred, confidence, dispatch, status)"
+            " VALUES (:a,:b,:c,:d,:e,:f,:g,:h,:i,:j)"),
+            {"a": wo["workorder_id"], "b": wo.get("request_id"), "c": wo["text"],
+             "d": wo["device"], "e": wo["fault"], "f": wo["location"],
+             "g": wo["urgency"], "h": wo["confidence"], "i": wo["dispatch"],
+             "j": wo["status"]})
+
+
+def insert_workorder(wo: dict) -> None:
+    if DATABASE_URL:
+        insert_workorder_pg(wo)
+    else:
+        insert_workorder_sqlite(wo)
+
+
+def pg_workorder_count() -> int:
+    from sqlalchemy import create_engine, text
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    with engine.connect() as con:
+        return int(con.execute(text("SELECT COUNT(*) FROM work_orders")).fetchone()[0])
