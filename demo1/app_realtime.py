@@ -29,6 +29,12 @@ sys.path.insert(0, str(BASE))
 DB_PATH = BASE / "demo1.db"
 QUARANTINE_PATH = BASE / "data_clean" / "orders_quarantine.csv"
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+# Streamlit Cloud 的 Secrets 不会自动变成环境变量，要从 st.secrets 里读。
+if not DATABASE_URL:
+    try:
+        DATABASE_URL = str(st.secrets.get("DATABASE_URL", "")).strip()
+    except Exception:
+        pass
 
 try:
     from ingest_wechat import ingest_order_text
