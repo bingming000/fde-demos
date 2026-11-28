@@ -15,3 +15,6 @@ __pycache__/
 # demo1/demo1.db and demo2/demo2.db MUST be committed —
 # the dashboards read all their data from them (see DEPLOY.md).
 .env
+pip-unpack-*
+temp/
+*.whl
