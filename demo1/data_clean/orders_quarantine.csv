@@ -1,0 +1,6 @@
+order_id,customer_id,order_date,product,quantity,unit_price,total_amount,status,payment_method,quarantine_reason
+O1033,C012,2026-10-25,洗衣机,2,2299,4598,已完成,支付宝,duplicate_order_id:整行重复，只留第一次
+O1201,C003,2026-11-10,空调,0,2999,0,已完成,微信,quantity=0，必须>0；退货请走状态变更，不要用负数
+O1202,C007,2026-11-11,冰箱,-1,3599,-3599,已退货,支付宝,quantity=-1，必须>0；退货请走状态变更，不要用负数
+O1020,C005,2026-10-01,洗衣机,2,2199,4398,已完成,微信,duplicate_order_id:整行重复，只留第一次
+O1005,C008,2026-11-18,热水器,1,1599,1599,已完成,支付宝,duplicate_order_id:整行重复，只留第一次

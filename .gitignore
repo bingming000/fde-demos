@@ -1,0 +1,16 @@
+# Python / Streamlit
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Streamlit secrets — never commit
+.streamlit/secrets.toml
+
+# Local editor / OS
+.DS_Store
+
+# NOTE: do NOT ignore *.db here.
+# demo1/demo1.db and demo2/demo2.db MUST be committed —
+# the dashboards read all their data from them (see DEPLOY.md).
