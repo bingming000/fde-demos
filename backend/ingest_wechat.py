@@ -31,7 +31,8 @@ sys.path.insert(0, str(BASE / "demo1"))
 sys.path.insert(0, str(Path(__file__).parent))
 
 from validate import validate_order  # noqa: E402
-from db import DEMO1_SQLITE, insert_order_sqlite  # noqa: E402
+from db import (DATABASE_URL, DEMO1_SQLITE, find_customer_pg, insert_order,  # noqa: E402
+                pg_all_order_ids, pg_order_ids_like)
 
 PRODUCTS = {"空调", "冰箱", "洗衣机", "电视", "热水器", "风扇"}
 PAYMENTS = {"微信", "支付宝", "银行卡", "现金", "赊账", "月结"}
@@ -52,6 +53,14 @@ ORDER_RE = re.compile(
 
 def _resolve_customer(name_or_id: str) -> tuple[str | None, str | None]:
     """名字/客户号 → customer_id。查不到或重名返回 (None, 原因)。"""
+    if DATABASE_URL:
+        rows = find_customer_pg(name_or_id)
+        if len(rows) == 1:
+            return rows[0][0], None
+        if len(rows) > 1:
+            ids = ", ".join(r[0] for r in rows)
+            return None, f"客户名 {name_or_id} 重名（{ids}），请写客户号"
+        return None, f"客户名 {name_or_id} 不存在，请先建客户"
     with sqlite3.connect(DEMO1_SQLITE) as con:
         if re.fullmatch(r"C\d{3}", name_or_id):
             row = con.execute(
@@ -73,6 +82,9 @@ def _resolve_customer(name_or_id: str) -> tuple[str | None, str | None]:
 
 def _next_order_id() -> str:
     today = date.today().strftime("%Y%m%d")
+    if DATABASE_URL:
+        n = len(pg_order_ids_like(f"W{today}-"))
+        return f"W{today}-{n + 1:03d}"
     with sqlite3.connect(DEMO1_SQLITE) as con:
         n = con.execute(
             "SELECT COUNT(*) FROM orders WHERE order_id LIKE ?", (f"W{today}-%",)).fetchone()[0]
@@ -105,8 +117,11 @@ def ingest_order_text(text: str, sender: str = "") -> dict:
     parsed, err = parse_order_text(text)
     if err:
         return {"ok": False, "errors": [err], "quarantine_reason": err}
-    with sqlite3.connect(DEMO1_SQLITE) as con:
-        existing = {r[0] for r in con.execute("SELECT order_id FROM orders")}
+    if DATABASE_URL:
+        existing = pg_all_order_ids()
+    else:
+        with sqlite3.connect(DEMO1_SQLITE) as con:
+            existing = {r[0] for r in con.execute("SELECT order_id FROM orders")}
     # 先给一个临时 order_id 做校验（校验要查重复）
     parsed["order_id"] = _next_order_id()
     cleaned, errors = validate_order(parsed, existing_ids=existing)
@@ -125,8 +140,8 @@ def ingest_order_text(text: str, sender: str = "") -> dict:
         "data_quality_flags": f"source:wechat-group;sender:{sender}" if sender else "source:wechat-group",
     }
     try:
-        insert_order_sqlite(order)
-    except sqlite3.IntegrityError as e:
+        insert_order(order)
+    except Exception as e:
         return {"ok": False, "errors": [f"入库失败（疑似重复）：{e}"], "quarantine_reason": str(e)}
     return {"ok": True, "order_id": order["order_id"],
             "total_amount": order["quantity"] * order["unit_price"],

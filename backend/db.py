@@ -28,6 +28,14 @@ DEMO1_SQLITE = Path(os.getenv("DEMO1_DB", BASE / "demo1" / "demo1.db"))
 DEMO2_SQLITE = Path(os.getenv("DEMO2_DB", BASE / "demo2" / "demo2.db"))
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+# Streamlit Cloud 的 Secrets 不会自动变成环境变量，要从 st.secrets 里读。
+# 本地 / FastAPI 下没有 streamlit secrets，try 会直接跳过，不影响。
+if not DATABASE_URL:
+    try:
+        import streamlit as st  # type: ignore
+        DATABASE_URL = str(st.secrets.get("DATABASE_URL", "")).strip()
+    except Exception:
+        pass
 
 
 def backend_name() -> str:
@@ -79,7 +87,7 @@ CREATE TABLE IF NOT EXISTS orders (
   source TEXT DEFAULT 'wechat-group',
   created_at TIMESTAMPTZ DEFAULT now()
 );
-CREATE VIEW IF NOT EXISTS v_valid_orders AS SELECT * FROM orders WHERE is_valid_order = 1;
+CREATE OR REPLACE VIEW v_valid_orders AS SELECT * FROM orders WHERE is_valid_order = 1;
 
 CREATE TABLE IF NOT EXISTS work_orders (
   workorder_id TEXT PRIMARY KEY,
@@ -106,6 +114,68 @@ def insert_order_sqlite(order: dict) -> None:
              order["status"], order.get("payment_method"),
              order.get("data_quality_flags"), 1 if order["status"] == "已完成" else 0))
         con.commit()
+
+
+def insert_order_pg(order: dict) -> None:
+    """Postgres 分支：写一条新订单。total_amount 由应用层算好（数量 × 单价）。"""
+    from sqlalchemy import create_engine, text
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    total = int(order["quantity"]) * int(order["unit_price"])
+    with engine.begin() as con:
+        con.execute(text(
+            "INSERT INTO orders (order_id, customer_id, order_date, product, quantity,"
+            " unit_price, total_amount, status, payment_method, data_quality_flags,"
+            " is_valid_order) VALUES (:a,:b,:c,:d,:e,:f,:g,:h,:i,:j,:k)"),
+            {"a": order["order_id"], "b": order.get("customer_id"),
+             "c": order.get("order_date"), "d": order["product"],
+             "e": int(order["quantity"]), "f": int(order["unit_price"]),
+             "g": total, "h": order["status"],
+             "i": order.get("payment_method"),
+             "j": order.get("data_quality_flags"),
+             "k": 1 if order["status"] == "已完成" else 0})
+
+
+def insert_order(order: dict) -> None:
+    """按 DATABASE_URL 自动选 Postgres 或 SQLite。"""
+    if DATABASE_URL:
+        insert_order_pg(order)
+    else:
+        insert_order_sqlite(order)
+
+
+def find_customer_pg(name_or_id: str):
+    """Postgres 分支：按客户号或名字查客户，返回 [(customer_id, customer_name)]。"""
+    import re
+    from sqlalchemy import create_engine, text
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    with engine.connect() as con:
+        if re.fullmatch(r"C\d{3}", name_or_id):
+            rows = con.execute(text(
+                "SELECT customer_id, customer_name FROM customers WHERE customer_id = :a"),
+                {"a": name_or_id}).fetchall()
+        else:
+            clean = re.sub(r"_\d+$", "", name_or_id.strip())
+            rows = con.execute(text(
+                "SELECT customer_id, customer_name FROM customers WHERE customer_name = :a"),
+                {"a": clean}).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def pg_order_ids_like(prefix: str) -> set:
+    from sqlalchemy import create_engine, text
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    with engine.connect() as con:
+        rows = con.execute(text(
+            "SELECT order_id FROM orders WHERE order_id LIKE :a"), {"a": prefix + "%"}).fetchall()
+    return {r[0] for r in rows}
+
+
+def pg_all_order_ids() -> set:
+    from sqlalchemy import create_engine, text
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    with engine.connect() as con:
+        rows = con.execute(text("SELECT order_id FROM orders")).fetchall()
+    return {r[0] for r in rows}
 
 
 def insert_workorder_sqlite(wo: dict) -> None:
