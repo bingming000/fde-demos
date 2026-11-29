@@ -23,17 +23,33 @@ BASE = Path(__file__).parent
 sys.path.insert(0, str(BASE.parent / "backend"))
 sys.path.insert(0, str(BASE))
 
+# 先在自己这里读 DATABASE_URL（和 Demo 1 实时版一模一样的做法），
+# 不要只靠 import db 时顺带读到的那个值。
+# 之前 Demo 2 的 bug 就在这里：import db 时读 Secrets 的时机不可靠，
+# 读到的值可能是空的或旧的，导致后面连 Postgres 失败。
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+if not DATABASE_URL:
+    try:
+        DATABASE_URL = str(st.secrets.get("DATABASE_URL", "")).strip()
+    except Exception:
+        pass
+# 把读到的值写回环境变量，让后面 import 的 db.py 也用同一个值。
+if DATABASE_URL:
+    os.environ["DATABASE_URL"] = DATABASE_URL
+
 from classifier import classify  # noqa: E402
 
 try:
-    from db import DATABASE_URL, insert_workorder, pg_workorder_count  # noqa: E402
+    from db import insert_workorder, pg_workorder_count  # noqa: E402
+    import db as _db
+    # db.py 在 import 时自己读了一次 DATABASE_URL，如果和上面读到的不一样，
+    # 以上面（直接从 st.secrets 读到的）为准。
+    _db.DATABASE_URL = DATABASE_URL
 except Exception:
-    DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
     insert_workorder = None
     pg_workorder_count = None
 
-# Streamlit Cloud 的 Secrets 不会自动变成环境变量，db.py 里已经试过 st.secrets，
-# 这里再兜底一次，以防 db.py 是旧版。
+# 兜底：如果上面两步都没读到，再试一次 st.secrets。
 if not DATABASE_URL:
     try:
         DATABASE_URL = str(st.secrets.get("DATABASE_URL", "")).strip()
@@ -61,10 +77,30 @@ def _pg_query(sql: str):
         return pd.DataFrame([dict(r._mapping) for r in rows])
 
 
+def _safe_host() -> str:
+    """只显示主机和端口，不显示密码，供报错时对照用。"""
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(DATABASE_URL)
+        return f"{u.hostname}:{u.port or ''}"
+    except Exception:
+        return "（读不到地址）"
+
+
 def load_orders() -> pd.DataFrame:
     sql = f"SELECT {COLS} FROM work_orders ORDER BY workorder_id"
     if DATABASE_URL:
-        return _pg_query(sql)
+        try:
+            return _pg_query(sql)
+        except Exception as e:
+            # 连 Postgres 失败时不要整页崩掉：先回落到本地 SQLite，
+            # 并在页面上写清楚是哪个主机连不上，方便对照 Demo 1。
+            st.error(
+                "Postgres 连不上，先用本地 SQLite 显示（20 条旧数据）。"
+                f"要连的主机是 {_safe_host()}，和 Demo 1 实时版的 Secrets 里那一行"
+                "的主机对一下是不是一样。报错原文："
+                f"{type(e).__name__}: {str(e)[:300]}"
+            )
     with sqlite3.connect(DB_PATH) as con:
         return pd.read_sql_query(sql, con)
 
