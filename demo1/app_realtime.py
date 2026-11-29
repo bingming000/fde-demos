@@ -50,13 +50,26 @@ st.caption(
 )
 
 
+def _pg_params(sql: str, params: list):
+    """把 ? 占位符换成 :p0、:p1……，再把 list 参数换成 dict。
+    SQLAlchemy 2 不接受 list 参数（会报 List argument must consist
+    only of dictionaries），必须用 dict。这是 Demo 1 报错的原因，
+    Demo 2 没传参数，所以没报错。"""
+    pg_sql = sql
+    d = {}
+    for i, v in enumerate(params or []):
+        pg_sql = pg_sql.replace("?", f":p{i}", 1)
+        d[f"p{i}"] = v
+    return pg_sql, d
+
+
 def _pg_query(sql: str, params: list):
-    """Postgres 分支：用 SQLAlchemy + psycopg，? 占位符转 %s，返回 DataFrame。"""
+    """Postgres 分支：用 SQLAlchemy + psycopg，返回 DataFrame。"""
     from sqlalchemy import create_engine, text
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-    pg_sql = sql.replace("?", "%s")
+    pg_sql, d = _pg_params(sql, params)
     with engine.connect() as con:
-        rows = con.execute(text(pg_sql), params).fetchall()
+        rows = con.execute(text(pg_sql), d).fetchall()
         cols = list(rows[0]._mapping.keys()) if rows else []
         return pd.DataFrame([dict(r._mapping) for r in rows], columns=cols)
 
@@ -64,8 +77,9 @@ def _pg_query(sql: str, params: list):
 def _pg_scalar(sql: str, params: list | None = None):
     from sqlalchemy import create_engine, text
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    pg_sql, d = _pg_params(sql, params or [])
     with engine.connect() as con:
-        return con.execute(text(sql.replace("?", "%s")), params or []).fetchone()
+        return con.execute(text(pg_sql), d).fetchone()
 
 
 def read_df(sql: str, params: list) -> pd.DataFrame:
