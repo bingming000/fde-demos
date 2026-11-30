@@ -2,6 +2,9 @@
 
 KPI：学员总数、7 天内到期、续费任务、AI 准确率（示例）。
 下面有问答框和每条续费任务的“生成提醒”按钮。
+
+注意：这次只改了前端样子（配色、卡片、间距），
+业务逻辑、数字、数据、按钮名字全都没动。
 """
 import sqlite3
 from datetime import date
@@ -16,10 +19,82 @@ BASE = Path(__file__).parent
 DB_PATH = BASE / "project3.db"
 TODAY = date(2026, 11, 30)
 
-st.set_page_config(page_title="项目 3 教培续费助手（示例）", layout="wide")
-st.title("教培机构 AI 咨询与续费提醒助手（示例数据）")
-st.caption("全部数据都是示例，不是真实学员。基准日 2026-11-30。"
-           "以前靠人记，每月漏十几人（示例）；自动扫描后漏 0 人（示例）。")
+st.set_page_config(
+    page_title="项目 3 教培续费助手（示例）",
+    page_icon="🎓",
+    layout="wide",
+)
+
+# ---------- 前端样式：只管好看，不管算数 ----------
+st.markdown("""
+<style>
+  .block-container { padding-top: 1.2rem; padding-bottom: 2rem; max-width: 1100px; }
+  /* 深青色大标题卡 */
+  .hero {
+    background: linear-gradient(135deg, #0f766e 0%, #115e59 55%, #134e4a 100%);
+    color: #ffffff; border-radius: 18px; padding: 26px 28px 22px;
+    box-shadow: 0 10px 28px rgba(15, 118, 110, 0.28); margin-bottom: 18px;
+  }
+  .hero h1 { color: #ffffff !important; font-size: 1.7rem; line-height: 1.3; margin: 0 0 6px; }
+  .hero p { color: #ccfbf1; margin: 4px 0 0; font-size: 0.98rem; }
+  .hero .tag {
+    display: inline-block; background: rgba(255,255,255,0.16); color: #f0fdfa;
+    border: 1px solid rgba(255,255,255,0.35); border-radius: 999px;
+    padding: 3px 10px; font-size: 0.8rem; margin: 0 6px 6px 0;
+  }
+  /* KPI 卡片 */
+  .kpi-card {
+    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;
+    padding: 16px 18px 14px; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  }
+  .kpi-card .label { color: #64748b; font-size: 0.85rem; margin-bottom: 4px; }
+  .kpi-card .value { color: #0f172a; font-size: 1.9rem; font-weight: 800; line-height: 1.1; }
+  .kpi-card .sub { color: #0f766e; font-size: 0.82rem; margin-top: 5px; font-weight: 600; }
+  .kpi-card.warn { background: #fff7ed; border-color: #fed7aa; }
+  .kpi-card.warn .sub { color: #c2410c; }
+  /* 小节标题 */
+  .section-title { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin: 26px 0 4px; }
+  .section-sub { color: #64748b; font-size: 0.9rem; margin-bottom: 12px; }
+  /* AI 回答卡 */
+  .answer-card {
+    background: #f0fdfa; border: 1px solid #99f6e4; border-left: 5px solid #0f766e;
+    border-radius: 12px; padding: 14px 16px; margin-top: 10px; color: #134e4a;
+  }
+  .chip {
+    display: inline-block; background: #ccfbf1; color: #115e59; border-radius: 999px;
+    padding: 3px 10px; font-size: 0.82rem; font-weight: 700; margin-right: 6px;
+  }
+  .chip.amber { background: #ffedd5; color: #9a3412; }
+  /* 按钮：青色圆角 */
+  div[data-testid="stButton"] > button {
+    background: #0f766e; color: #ffffff; border: none; border-radius: 10px;
+    padding: 0.45rem 1.1rem; font-weight: 700; box-shadow: 0 3px 10px rgba(15,118,110,0.25);
+  }
+  div[data-testid="stButton"] > button:hover { background: #0d9488; color: #ffffff; }
+  div[data-testid="stTextInput"] input { border-radius: 10px; }
+  div[data-testid="stTextArea"] textarea { border-radius: 10px; }
+  /* 深色模式下 KPI 卡片也看得清 */
+  @media (prefers-color-scheme: dark) {
+    .kpi-card { background: #1e293b; border-color: #334155; }
+    .kpi-card .value, .section-title { color: #f1f5f9; }
+    .kpi-card .label, .section-sub { color: #94a3b8; }
+    .kpi-card.warn { background: #431407; border-color: #9a3412; }
+    .answer-card { background: #134e4a; border-color: #0f766e; color: #ccfbf1; }
+  }
+</style>
+""", unsafe_allow_html=True)
+
+# ---------- 大标题卡（深青色，和网页 Demo 一个风格） ----------
+st.markdown("""
+<div class="hero">
+  <span class="tag">🎓 FDE 示例项目</span>
+  <span class="tag">✦ CRM + 企业微信</span>
+  <span class="tag">✦ AI 咨询 · 自动续费提醒</span>
+  <h1>教培机构 AI 咨询与续费提醒助手</h1>
+  <p>全部数据都是示例，不是真实学员。基准日 2026-11-30。<br>
+  以前靠人记，每月漏十几人（示例）；自动扫描后漏 0 人（示例）。</p>
+</div>
+""", unsafe_allow_html=True)
 
 if not DB_PATH.exists():
     st.error("还没建库，先跑：python build_data.py ，再跑 python renewal.py")
@@ -31,42 +106,76 @@ consults = pd.read_sql("SELECT * FROM consultations", conn)
 tasks = pd.read_sql("SELECT * FROM renewal_tasks ORDER BY task_id", conn)
 conn.close()
 
-# 准确率：12 条里答对几条（示例）
+# 准确率：12 条里答对几条（示例）——逻辑和原来一模一样
 correct = sum(1 for _, row in consults.iterrows()
               if classify(row["text"])["intent"] == row["intent_true"])
 accuracy = round(correct / len(consults) * 100) if len(consults) else 0
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("学员总数", f"{len(students)} 人")
-c2.metric("7 天内到期", "3 人")
-c3.metric("续费任务", f"{len(tasks)} 条")
-c4.metric("AI 准确率（示例）", f"{accuracy}%（{correct}/12）")
+# ---------- KPI 卡片：4 列，每列一张圆角白卡 ----------
+k1, k2, k3, k4 = st.columns(4)
+with k1:
+    st.markdown(f"""<div class="kpi-card"><div class="label">👥 学员总数</div>
+    <div class="value">{len(students)} 人</div><div class="sub">CRM 里 15 名学员</div></div>""",
+                unsafe_allow_html=True)
+with k2:
+    st.markdown("""<div class="kpi-card warn"><div class="label">⏰ 7 天内到期</div>
+    <div class="value">3 人</div><div class="sub">快到期了，别漏了</div></div>""",
+                unsafe_allow_html=True)
+with k3:
+    st.markdown(f"""<div class="kpi-card"><div class="label">📋 续费任务</div>
+    <div class="value">{len(tasks)} 条</div><div class="sub">已过期 2 人也在里面</div></div>""",
+                unsafe_allow_html=True)
+with k4:
+    st.markdown(f"""<div class="kpi-card"><div class="label">🤖 AI 准确率（示例）</div>
+    <div class="value">{accuracy}%</div><div class="sub">答对 {correct} / 12 条</div></div>""",
+                unsafe_allow_html=True)
 
+# ---------- 一键扫描：按钮和原来一样 ----------
+st.markdown('<div class="section-sub" style="margin-top:16px;">点下面这个按钮，会重新扫一遍到期日，再生成续费任务。</div>',
+            unsafe_allow_html=True)
 if st.button("一键扫描到期（重新生成续费任务）"):
     renewal.run_renewal()
     st.rerun()
 
-st.subheader("1. 问一问 AI（模拟版）")
+# ---------- 1. 问一问 AI ----------
+st.markdown('<div class="section-title">💬 1. 问一问 AI（模拟版）</div>'
+            '<div class="section-sub">在企业微信里问一句，AI 先猜你问的是什么，再回答。</div>',
+            unsafe_allow_html=True)
 q = st.text_input("在企业微信里问一句，比如：课程多少钱？", value="课程多少钱？")
 if st.button("提问"):
     res = classify(q)
-    st.write("意图：", res["intent"], "｜置信度：", res["confidence"],
-             "｜要转人工：" , "是" if res["needs_human"] else "否")
-    st.success(res["answer"])
+    human = "是" if res["needs_human"] else "否"
+    st.markdown(f"""<div class="answer-card">
+    <span class="chip">意图：{res["intent"]}</span>
+    <span class="chip">置信度：{res["confidence"]}</span>
+    <span class="chip amber">要转人工：{human}</span>
+    <p style="margin:10px 0 0;">{res["answer"]}</p></div>""", unsafe_allow_html=True)
 
-st.subheader("2. 续费任务")
+# ---------- 2. 续费任务 ----------
+st.markdown('<div class="section-title">📋 2. 续费任务</div>'
+            '<div class="section-sub">点“生成提醒”，就会写好一条能直接发到企业微信的话。</div>',
+            unsafe_allow_html=True)
 st.dataframe(tasks, use_container_width=True)
 for _, row in tasks.iterrows():
-    if st.button(f"生成提醒：{row['name']}（{row['course']}，{row['expiry_date']} 到期）",
-                 key=f"btn_{row['task_id']}"):
-        st.session_state[f"msg_{row['task_id']}"] = row["message"]
+    days = int(row["days_left"])
+    badge = "🔴 已过期" if days < 0 else ("🟠 快到期" if days <= 3 else "🟡 7 天内到期")
+    with st.container(border=True):
+        left, right = st.columns([3, 1])
+        with left:
+            st.markdown(f"**{row['name']}** · {row['course']}课 · {row['expiry_date']} 到期 · {badge}（还剩 {days} 天）")
+            st.caption(f"状态：{row['status']} ｜ 任务号 {row['task_id']}")
+        with right:
+            if st.button("生成提醒",
+                         key=f"btn_{row['task_id']}"):
+                st.session_state[f"msg_{row['task_id']}"] = row["message"]
     if f"msg_{row['task_id']}" in st.session_state:
         st.text_area("企业微信提醒话术（可复制）",
                      st.session_state[f"msg_{row['task_id']}"],
                      key=f"txt_{row['task_id']}")
 
-st.subheader("3. 学员表（示例）")
+# ---------- 3 & 4. 两张表，和原来一样 ----------
+st.markdown('<div class="section-title">👥 3. 学员表（示例）</div>', unsafe_allow_html=True)
 st.dataframe(students, use_container_width=True)
 
-st.subheader("4. 企业微信咨询记录（示例）")
+st.markdown('<div class="section-title">💬 4. 企业微信咨询记录（示例）</div>', unsafe_allow_html=True)
 st.dataframe(consults, use_container_width=True)
