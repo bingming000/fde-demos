@@ -1,3 +1,3 @@
-streamlit
-pandas
-sqlalchemy
+streamlit==1.67.0
+pandas==3.1.1
+sqlalchemy==2.1.9

@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from classifier import classify
+from classifier import classify, log_consultation
 import renewal
 
 BASE = Path(__file__).parent
 DB_PATH = BASE / "project3.db"
-TODAY = date(2026, 11, 30)
+TODAY = date.today()  # 基准日就是今天，不是写死的日子
 
 st.set_page_config(
     page_title="项目 3 教培续费助手（示例）",
@@ -85,13 +85,14 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ---------- 大标题卡（深青色，和网页 Demo 一个风格） ----------
-st.markdown("""
+st.markdown(f"""
 <div class="hero">
   <span class="tag">🎓 FDE 示例项目</span>
-  <span class="tag">✦ CRM + 企业微信</span>
+  <span class="tag">✦ CRM + 企业微信（本地模拟）</span>
   <span class="tag">✦ AI 咨询 · 自动续费提醒</span>
   <h1>教培机构 AI 咨询与续费提醒助手</h1>
-  <p>全部数据都是示例，不是真实学员。基准日 2026-11-30。<br>
+  <p>全部数据都是示例，不是真实学员。基准日 {TODAY.isoformat()}（今天）。<br>
+  分类是规则模拟版，不是真大模型；企业微信和 CRM 也是本地模拟，没有接真接口。<br>
   以前靠人记，每月漏十几人（示例）；自动扫描后漏 0 人（示例）。</p>
 </div>
 """, unsafe_allow_html=True)
@@ -107,49 +108,85 @@ tasks = pd.read_sql("SELECT * FROM renewal_tasks ORDER BY task_id", conn)
 conn.close()
 
 # 准确率：12 条里答对几条（示例）——逻辑和原来一模一样
+# 只算 CSV 里那 12 条原始咨询，看板提问新写回的行（U 开头）不算进去，
+# 这样准确率不会因为你多问了几句就变。
 correct = sum(1 for _, row in consults.iterrows()
-              if classify(row["text"])["intent"] == row["intent_true"])
-accuracy = round(correct / len(consults) * 100) if len(consults) else 0
+              if not str(row["msg_id"]).startswith("U")
+              and classify(row["text"])["intent"] == row["intent_true"])
+total_consults = sum(1 for _, row in consults.iterrows()
+                     if not str(row["msg_id"]).startswith("U"))
+accuracy = round(correct / total_consults * 100) if total_consults else 0
+
+# 到期人数是现场算的（到期日 − 今天），不是手写的数字
+def _days_left(expiry):
+    try:
+        y, m, d = (int(x) for x in str(expiry).split("-"))
+        return (date(y, m, d) - TODAY).days
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+_days = [_days_left(e) for e in students["expiry_date"]]
+expiring_7 = sum(1 for d in _days if d is not None and 0 <= d <= 7)
+expired_n = sum(1 for d in _days if d is not None and d < 0)
 
 # ---------- KPI 卡片：4 列，每列一张圆角白卡 ----------
 k1, k2, k3, k4 = st.columns(4)
 with k1:
     st.markdown(f"""<div class="kpi-card"><div class="label">👥 学员总数</div>
-    <div class="value">{len(students)} 人</div><div class="sub">CRM 里 15 名学员</div></div>""",
+    <div class="value">{len(students)} 人</div><div class="sub">CRM 里 {len(students)} 名学员</div></div>""",
                 unsafe_allow_html=True)
 with k2:
-    st.markdown("""<div class="kpi-card warn"><div class="label">⏰ 7 天内到期</div>
-    <div class="value">3 人</div><div class="sub">快到期了，别漏了</div></div>""",
+    st.markdown(f"""<div class="kpi-card warn"><div class="label">⏰ 7 天内到期</div>
+    <div class="value">{expiring_7} 人</div><div class="sub">快到期了，别漏了</div></div>""",
                 unsafe_allow_html=True)
 with k3:
     st.markdown(f"""<div class="kpi-card"><div class="label">📋 续费任务</div>
-    <div class="value">{len(tasks)} 条</div><div class="sub">已过期 2 人也在里面</div></div>""",
+    <div class="value">{len(tasks)} 条</div><div class="sub">已过期 {expired_n} 人也在里面</div></div>""",
                 unsafe_allow_html=True)
 with k4:
     st.markdown(f"""<div class="kpi-card"><div class="label">🤖 AI 准确率（示例）</div>
-    <div class="value">{accuracy}%</div><div class="sub">答对 {correct} / 12 条</div></div>""",
+    <div class="value">{accuracy}%</div><div class="sub">答对 {correct} / {total_consults} 条</div></div>""",
                 unsafe_allow_html=True)
 
 # ---------- 一键扫描：按钮和原来一样 ----------
 st.markdown('<div class="section-sub" style="margin-top:16px;">点下面这个按钮，会重新扫一遍到期日，再生成续费任务。</div>',
             unsafe_allow_html=True)
 if st.button("一键扫描到期（重新生成续费任务）"):
-    renewal.run_renewal()
+    new_tasks = renewal.run_renewal()
+    st.session_state["scan_msg"] = (
+        f"已重新扫描（基准日 {TODAY.isoformat()}）：共 {len(new_tasks)} 条续费任务，"
+        f"其中需补电话 {sum(1 for t in new_tasks if t[6] == '需补电话')} 条。"
+    )
     st.rerun()
+if "scan_msg" in st.session_state:
+    st.success(st.session_state["scan_msg"])
 
 # ---------- 1. 问一问 AI ----------
 st.markdown('<div class="section-title">💬 1. 问一问 AI（模拟版）</div>'
-            '<div class="section-sub">在企业微信里问一句，AI 先猜你问的是什么，再回答。</div>',
+            '<div class="section-sub">在企业微信里问一句，AI 先猜你问的是什么，再回答。'
+            '分类是规则模拟版，不是真大模型；每次提问都会真的写回 consultations 表（本地模拟 CRM）。</div>',
             unsafe_allow_html=True)
 q = st.text_input("在企业微信里问一句，比如：课程多少钱？", value="课程多少钱？")
 if st.button("提问"):
     res = classify(q)
-    human = "是" if res["needs_human"] else "否"
+    try:
+        saved_id = log_consultation(DB_PATH, q, res)
+        saved_note = f"已写回 consultations 表（{saved_id}）。"
+    except Exception as exc:  # 写回失败也不挡着回答，只告诉你一声
+        saved_note = f"写回失败，没存上：{exc}"
+    st.session_state["last_qa"] = {"q": q, "res": res, "note": saved_note}
+    st.rerun()
+if "last_qa" in st.session_state:
+    _qa = st.session_state["last_qa"]
+    _res = _qa["res"]
+    _human = "是" if _res["needs_human"] else "否"
     st.markdown(f"""<div class="answer-card">
-    <span class="chip">意图：{res["intent"]}</span>
-    <span class="chip">置信度：{res["confidence"]}</span>
-    <span class="chip amber">要转人工：{human}</span>
-    <p style="margin:10px 0 0;">{res["answer"]}</p></div>""", unsafe_allow_html=True)
+    <span class="chip">意图：{_res["intent"]}</span>
+    <span class="chip">匹配方式：{_res["match"]}</span>
+    <span class="chip amber">要转人工：{_human}</span>
+    <p style="margin:10px 0 0;">示例回答：{_res["answer"]}</p>
+    <p style="margin:6px 0 0; font-size: 0.82rem; color: #64748b;">{_qa["note"]}</p></div>""",
+                unsafe_allow_html=True)
 
 # ---------- 2. 续费任务 ----------
 st.markdown('<div class="section-title">📋 2. 续费任务</div>'
@@ -177,5 +214,7 @@ for _, row in tasks.iterrows():
 st.markdown('<div class="section-title">👥 3. 学员表（示例）</div>', unsafe_allow_html=True)
 st.dataframe(students, use_container_width=True)
 
-st.markdown('<div class="section-title">💬 4. 企业微信咨询记录（示例）</div>', unsafe_allow_html=True)
+st.markdown('<div class="section-title">💬 4. 企业微信咨询记录（示例）</div>'
+            '<div class="section-sub">上面问答框里每问一次，就会多一行（U 开头的就是新问的）。</div>',
+            unsafe_allow_html=True)
 st.dataframe(consults, use_container_width=True)

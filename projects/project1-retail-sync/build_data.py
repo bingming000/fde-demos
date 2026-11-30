@@ -96,7 +96,11 @@ def main():
         order_id TEXT PRIMARY KEY, mp_code TEXT, qty INTEGER, order_date TEXT)""")
     cur.execute("""CREATE TABLE sync_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT, erp_code TEXT,
-        qty INTEGER, result TEXT, message TEXT, synced_at TEXT)""")
+        qty INTEGER, result TEXT, message TEXT, synced_at TEXT,
+        issued INTEGER NOT NULL DEFAULT 0)""")
+    # issued: 0 = 没发出（超卖被拦截 / 正常同步），1 = 已发出。
+    # 同步只拦截超卖、从不发出超卖，所以正常情况下 issued 全是 0；
+    # KPI“发出超卖”要真查这一列，不能手写 0。
 
     for p in PRODUCTS:
         # 建库时 available_stock 先填 ERP 库存，sync.py 跑完后会改成扣掉订单后的可用数

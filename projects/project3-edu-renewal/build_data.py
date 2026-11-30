@@ -5,14 +5,35 @@
 - consultations：企业微信咨询（12 条）
 - renewal_tasks：续费任务（建库时先清空，由 renewal.py 生成）
 
+到期日不是写死的日子，而是按“今天 + 相对天数”生成，
+这样不管哪天跑，S001 永远是 +2 天、S003 永远是 +7 天，
+测试和手算答案在任何日期都成立。
+CSV 里那一列到期日只留作参考，建库时以相对天数那张表为准。
+
 用法：python build_data.py
 """
 import csv
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 
 BASE = Path(__file__).parent
 DB_PATH = BASE / "project3.db"
+
+# 到期日相对今天的天数（以 2026-11-30 那版数据为基准算出来的偏移）
+EXPIRY_OFFSETS = {
+    "S001": 2, "S002": 5, "S003": 7, "S004": -2, "S005": -10,
+    "S006": 20, "S007": 46, "S008": 25, "S009": 63, "S010": 100,
+    "S011": 12, "S012": 36, "S013": 30, "S014": 82, "S015": 15,
+}
+
+
+def _expiry_date(student_id: str, csv_date: str) -> str:
+    """到期日 = 今天 + 相对天数；没有偏移的学员才用 CSV 里的日子。"""
+    offset = EXPIRY_OFFSETS.get(student_id)
+    if offset is None:
+        return csv_date
+    return (date.today() + timedelta(days=offset)).isoformat()
 
 
 def build_db() -> dict:
@@ -35,7 +56,8 @@ def build_db() -> dict:
         rows = list(csv.DictReader(f))
         cur.executemany(
             "INSERT INTO students VALUES (?,?,?,?,?,?)",
-            [(r["student_id"], r["name"], r["course"], r["expiry_date"],
+            [(r["student_id"], r["name"], r["course"],
+              _expiry_date(r["student_id"], r["expiry_date"]),
               r["crm_status"], r["phone"] or None) for r in rows])
 
     with open(BASE / "data" / "consultations.csv", encoding="utf-8") as f:

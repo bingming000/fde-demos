@@ -92,7 +92,8 @@ st.markdown(
   .pill-signed {background: #dcfce7; color: #166534;}
   .pill-warn {background: #fee2e2; color: #991b1b;}
 
-  /* 配送表 */
+  /* 配送表外壳：手机上横向滚动，8 列不会被切掉 */
+  .board-wrap {overflow-x: auto; border-radius: 14px;}
   .board {width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px;
     background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; overflow: hidden;}
   .board th {background: #f0fdfa; color: #0f766e; text-align: left; padding: 10px 12px; font-size: 13px;}
@@ -116,7 +117,13 @@ NEW_ORDERS = [
 ]
 
 
+ALLOWED_TABLES = {"outbound_orders", "deliveries", "drivers", "dispatch_log", "stock"}
+
+
 def load(table):
+    """只允许读白名单里的表，表名不直接拼进 SQL。"""
+    if table not in ALLOWED_TABLES:
+        raise ValueError(f"不允许读这张表：{table}")
     conn = sqlite3.connect(DB)
     try:
         return pd.read_sql_query(f"SELECT * FROM {table}", conn)
@@ -190,6 +197,11 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# 上一次点按钮的结果：先存到 session_state，rerun 后再显示（不然 success 一闪就没了）
+if "notice" in st.session_state:
+    _kind, _text = st.session_state.pop("notice")
+    {"success": st.success, "warning": st.warning, "error": st.error, "info": st.info}[_kind](_text)
+
 # ---------- 按钮（逻辑和原来一模一样） ----------
 b1, b2 = st.columns(2)
 with b1:
@@ -197,21 +209,29 @@ with b1:
         existing = set(orders["order_id"])
         nxt = next((o for o in NEW_ORDERS if o["order_id"] not in existing), None)
         if nxt is None:
-            st.warning("示例新单 O2013–O2015 都已入库，想再试就重新跑 python build_data.py。")
+            st.session_state["notice"] = ("warning", "示例新单 O2013–O2015 都已入库，想再试就重新跑 python build_data.py。")
         else:
-            r = sync_erp_order(DB, nxt)
+            try:
+                r = sync_erp_order(DB, nxt)
+            except sqlite3.OperationalError:
+                st.session_state["notice"] = ("error", "数据库正忙（可能有人同时在点），请等几秒再点一次。")
+                st.rerun()
             if r["ok"]:
-                st.success(f"已自动派单：{nxt['order_id']} → 配送单 {r['delivery_id']}")
+                st.session_state["notice"] = ("success", f"已自动派单：{nxt['order_id']} → 配送单 {r['delivery_id']}")
             else:
-                st.warning(f"{nxt['order_id']} 没派成：{r['reason']}")
+                st.session_state["notice"] = ("warning", f"{nxt['order_id']} 没派成：{r['reason']}")
         st.rerun()
 with b2:
     if st.button("推进到下一步", use_container_width=True):
-        r = advance_delivery(DB)
+        try:
+            r = advance_delivery(DB)
+        except sqlite3.OperationalError:
+            st.session_state["notice"] = ("error", "数据库正忙（可能有人同时在点），请等几秒再点一次。")
+            st.rerun()
         if r["ok"]:
-            st.success(f"{r['delivery_id']}：{r['from']} → {r['to']}")
+            st.session_state["notice"] = ("success", f"{r['delivery_id']}：{r['from']} → {r['to']}")
         else:
-            st.info("没有未签收的配送单了。")
+            st.session_state["notice"] = ("info", "没有未签收的配送单了。")
         st.rerun()
 
 # ---------- 配送看板：出库 -> 配送中 -> 签收 ----------
@@ -230,17 +250,24 @@ rows = "".join(
     for r in board.itertuples(index=False)
 )
 st.markdown(
-    "<table class='board'><tr><th>配送单</th><th>出库单</th><th>客户</th><th>商品</th>"
+    "<div class='board-wrap'><table class='board'><tr><th>配送单</th><th>出库单</th><th>客户</th><th>商品</th>"
     "<th>数量</th><th>司机</th><th>路线</th><th>状态</th></tr>"
-    f"{rows}</table>",
+    f"{rows}</table></div>",
     unsafe_allow_html=True,
 )
 
-# ---------- 库存柱状图（按品类，数据和原来一样） ----------
-st.markdown('<div class="section-title">库存（按品类，示例）</div>', unsafe_allow_html=True)
-stock = orders.groupby("category")["stock_available"].sum().reset_index()
-stock.columns = ["品类", "库存件数"]
+# ---------- 当前库存柱状图：从 stock 表按品类算（已扣掉已出库的数量） ----------
+# 注意：不能拿订单表的 stock_available 求和——那是每笔订单的库存快照，
+# 同一个商品出现多次就会被数好几遍。
+st.markdown('<div class="section-title">当前库存（按品类，示例）</div>', unsafe_allow_html=True)
+stock_df = load("stock")
+stock = stock_df.groupby("category")["current_stock"].sum().reset_index()
+stock.columns = ["品类", "当前库存件数"]
 st.bar_chart(stock.set_index("品类"))
+st.caption(
+    f"当前库存合计 {int(stock_df['current_stock'].sum())} 件"
+    f"（初始 {int(stock_df['initial_stock'].sum())} 件，已扣掉已出库的数量）。"
+)
 
 # ---------- 异常单 + 日志 ----------
 st.markdown('<div class="section-title">要人工处理的单（示例）</div>', unsafe_allow_html=True)

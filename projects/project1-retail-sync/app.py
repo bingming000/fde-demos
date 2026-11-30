@@ -4,6 +4,7 @@
 # 前端说明：只改了样子，业务逻辑、数字、数据库写法和原来一模一样。
 import os
 import sqlite3
+from datetime import date
 
 import pandas as pd
 import streamlit as st
@@ -93,7 +94,7 @@ st.markdown(
     <div class="hero">
       <div class="hero-tag">FDE 示例项目 · 库存同步</div>
       <h1>连锁零售库存同步</h1>
-      <p>公司已有 ERP + 微信小程序 + 企业微信，三套系统不通、编码不一样、小程序会超卖。FDE 做的就是把它们接通。</p>
+      <p>公司已有 ERP + 微信小程序 + 企业微信，三套系统不通、编码不一样、小程序会超卖。FDE 做的就是本地模拟中间层（示例）：先把编码对齐、库存算准，再拦超卖。</p>
       <p class="hero-note">所有数字都是示例，不是真实业务。</p>
     </div>
     """,
@@ -110,10 +111,20 @@ erp = pd.read_sql("SELECT * FROM erp_stock", con)
 log = pd.read_sql("SELECT * FROM sync_log ORDER BY order_id", con)
 con.close()
 
+# 上一次操作的结果：先存进 session_state 再 rerun，rerun 后在这里显示一次，
+# 不然 st.success() 紧接着 st.rerun() 会一闪就没了。
+if "last_success" in st.session_state:
+    st.success(st.session_state.pop("last_success"))
+if "last_error" in st.session_state:
+    st.error(st.session_state.pop("last_error"))
+
 # KPI：从同步日志里算，不手写（逻辑和原来一样）
 total_orders = len(log)
 ok = len(log[log["result"].str.startswith("成功")])
 oversold = len(log[log["result"] == "超卖"])
+# 发出超卖是真查出来的：只有 result='超卖' 且 issued=1 的才算已发出；
+# 拦截的超卖 issued=0，不算。以前这里是手写的 0，已改成真算。
+issued_oversold = int(((log["result"] == "超卖") & (log["issued"] == 1)).sum()) if "issued" in log.columns else 0
 in_sync = int((products["mp_stock"] == products["available_stock"]).sum())
 rate = ok / total_orders if total_orders else 0
 
@@ -142,8 +153,8 @@ with k3:
     )
 with k4:
     st.markdown(
-        """<div class="kpi-card"><div class="kpi-label">发出超卖（示例）</div>
-        <div class="kpi-value teal">0 单</div>
+        f"""<div class="kpi-card"><div class="kpi-label">发出超卖（示例）</div>
+        <div class="kpi-value teal">{issued_oversold} 单</div>
         <div class="kpi-sub">目标 &lt; 2 单</div></div>""",
         unsafe_allow_html=True,
     )
@@ -196,20 +207,27 @@ if st.button("模拟下单", type="primary", use_container_width=True):
         st.session_state["last_alert"] = f"{row['name']}：可用 {available}，要 {qty}，已拦截"
     else:
         # 真写回数据库：新订单 + 同步日志 + 可用库存扣掉（逻辑和原来一样）
-        con = sqlite3.connect(DB)
-        cur = con.cursor()
-        n = cur.execute("SELECT COUNT(*) FROM miniprogram_orders").fetchone()[0]
-        new_id = f"O2{n + 1:03d}"
-        cur.execute("INSERT INTO miniprogram_orders VALUES (?,?,?,?)",
-        (new_id, row["mp_code"], int(qty), "2026-11-30"))
-        cur.execute("INSERT INTO sync_log (order_id, erp_code, qty, result, message, synced_at)"
-        " VALUES (?,?,?,?,?,datetime('now'))",
-        (new_id, row["erp_code"], int(qty), "成功", "模拟订单已同步"))
-        cur.execute("UPDATE products SET available_stock=?, mp_stock=? WHERE product_id=?",
-        (available - int(qty), available - int(qty), pid))
-        con.commit()
-        con.close()
-        st.success(f"同步成功：{new_id} {row['name']} x {qty}，可用库存 {available} → {available - int(qty)}")
+        # 修复：写库包在 try/except 里，数据库正忙时给一句人话，不让页面变红；
+        # 成功消息先存进 session_state 再 rerun，不然会一闪就没了。
+        # 新订单日期用今天，不再写死 "2026-11-30"。
+        try:
+            con = sqlite3.connect(DB)
+            cur = con.cursor()
+            n = cur.execute("SELECT COUNT(*) FROM miniprogram_orders").fetchone()[0]
+            new_id = f"O2{n + 1:03d}"
+            cur.execute("INSERT INTO miniprogram_orders VALUES (?,?,?,?)",
+            (new_id, row["mp_code"], int(qty), date.today().isoformat()))
+            cur.execute("INSERT INTO sync_log (order_id, erp_code, qty, result, message, synced_at)"
+            " VALUES (?,?,?,?,?,datetime('now'))",
+            (new_id, row["erp_code"], int(qty), "成功", "模拟订单已同步"))
+            cur.execute("UPDATE products SET available_stock=?, mp_stock=? WHERE product_id=?",
+            (available - int(qty), available - int(qty), pid))
+            con.commit()
+            con.close()
+        except sqlite3.OperationalError:
+            st.session_state["last_error"] = "数据库正忙，请稍后再点一次模拟下单。"
+            st.rerun()
+        st.session_state["last_success"] = f"同步成功：{new_id} {row['name']} x {qty}，可用库存 {available} → {available - int(qty)}"
         st.rerun()
 
 if "last_alert" in st.session_state:
